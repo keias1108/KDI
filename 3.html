@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <title>River (K·D·I + Slope + Rock Brush)</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>
+      :root {
+        --bg: #0b0a10;
+        --panel: #16122aee;
+        --panel-bd: #a99fff44;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: var(--bg);
+        overflow: hidden;
+        font: 13px/1.35 system-ui, sans-serif;
+        color: #e8e2ff;
+      }
+      .app {
+        display: flex;
+        height: 100vh;
+        width: 100vw;
+      }
+      /* 캔버스 영역(패널과 절대 안 겹치게) */
+      #viewWrap {
+        flex: 1;
+        position: relative;
+        background: #100b14;
+      }
+      #cv {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+        image-rendering: pixelated;
+      }
+      .bandLine {
+        position: absolute;
+        left: 0;
+        width: 100%;
+        height: 1px;
+        background: rgba(190, 170, 255, 0.18);
+        pointer-events: none;
+        z-index: 2;
+      }
+      /* 오른쪽 고정 패널 */
+      .panel {
+        width: 300px;
+        box-sizing: border-box;
+        padding: 14px 14px 16px;
+        border-left: 1px solid var(--panel-bd);
+        background: var(--panel);
+        backdrop-filter: blur(6px);
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .row label {
+        width: 92px;
+        color: #d3caff;
+      }
+      .row input[type="range"] {
+        flex: 1;
+      }
+      .val {
+        width: 48px;
+        text-align: right;
+        opacity: 0.85;
+      }
+      .btns {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      button {
+        background: #221a3a;
+        border: 1px solid #7e6cff66;
+        color: #efe9ff;
+        padding: 6px 10px;
+        border-radius: 8px;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #2a2150;
+      }
+      .modes {
+        display: flex;
+        gap: 8px;
+      }
+      .mode {
+        padding: 6px 10px;
+        border-radius: 8px;
+        border: 1px solid #7e6cff66;
+        background: #1c1730;
+        cursor: pointer;
+      }
+      .mode.active {
+        background: #2b2352;
+      }
+      .note {
+        opacity: 0.7;
+        font-size: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app">
+      <div id="viewWrap">
+        <div id="topLine" class="bandLine"></div>
+        <div id="botLine" class="bandLine"></div>
+        <canvas id="cv"></canvas>
+      </div>
+
+      <aside class="panel">
+        <!-- 강 형태/흐름 -->
+        <div class="row">
+          <label>River Height</label>
+          <input
+            id="riverH"
+            type="range"
+            min="0.08"
+            max="0.6"
+            step="0.01"
+            value="0.24"
+          />
+          <span id="vriverH" class="val">0.24</span>
+        </div>
+        <div class="row">
+          <label>Slope →</label>
+          <input
+            id="slope"
+            type="range"
+            min="0"
+            max="0.5"
+            step="0.01"
+            value="0.18"
+          />
+          <span id="vslope" class="val">0.18</span>
+        </div>
+
+        <!-- K·D·I -->
+        <div class="row">
+          <label>K (Cohesion)</label>
+          <input id="k" type="range" min="0" max="1" step="0.01" value="0.40" />
+          <span id="vk" class="val">0.40</span>
+        </div>
+        <div class="row">
+          <label>D (Diffusion)</label>
+          <input id="d" type="range" min="0" max="1" step="0.01" value="0.18" />
+          <span id="vd" class="val">0.18</span>
+        </div>
+        <div class="row">
+          <label>I (Inertia)</label>
+          <input id="i" type="range" min="0" max="1" step="0.01" value="0.65" />
+          <span id="vi" class="val">0.65</span>
+        </div>
+
+        <!-- 초기화/시드 -->
+        <div class="row">
+          <label>Seed Level</label>
+          <input
+            id="seedAmt"
+            type="range"
+            min="0"
+            max="2"
+            step="0.05"
+            value="0.90"
+          />
+          <span id="vseed" class="val">0.90</span>
+        </div>
+        <div class="btns">
+          <button id="btnSeed">Fill River</button>
+          <button id="btnClear">Clear</button>
+          <button id="btnReset">Reset</button>
+        </div>
+
+        <!-- 붓 -->
+        <div class="row">
+          <label>Brush Size</label>
+          <input id="brush" type="range" min="4" max="60" step="1" value="22" />
+          <span id="vbrush" class="val">22</span>
+        </div>
+        <div class="modes">
+          <div id="mRock" class="mode">🧱 Rock</div>
+          <div id="mErase" class="mode">🧽 Erase</div>
+          <div id="mWater" class="mode">💧 Water</div>
+          <div id="mNone" class="mode active">🚫 None</div>
+        </div>
+
+        <div class="note">
+          • 패널은 뷰와 분리되어 겹치지 않습니다.<br />
+          • 좌우 wrap, 위/아래 둑(밴드) 밖 금지.<br />
+          • Rock은 흐름을 막는 설치물(연속 페인트).
+        </div>
+      </aside>
+    </div>
+
+    <script>
+      /* ===== DPI-safe canvas sizing ===== */
+      const wrap = document.getElementById("viewWrap");
+      const topLine = document.getElementById("topLine");
+      const botLine = document.getElementById("botLine");
+      const cv = document.getElementById("cv");
+      const ctx = cv.getContext("2d");
+      let DPR = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+      let Wcss = 0,
+        Hcss = 0,
+        W = 0,
+        H = 0;
+
+      /* ===== Grid & State ===== */
+      let CELL = 4; // 화면 px당 셀 크기
+      let COLS = 0,
+        ROWS = 0;
+      let rho, tmp; // 밀도 필드
+      let obs; // 설치물 마스크 0/1
+
+      function id(x, y) {
+        return y * COLS + x;
+      }
+
+      /* ===== Band (Banks) ===== */
+      let bandY0 = 0,
+        bandY1 = 0;
+      function inBand(y) {
+        return y >= bandY0 && y <= bandY1;
+      }
+
+      /* ===== UI ===== */
+      const UI = (id) => document.getElementById(id);
+      const u = {
+        riverH: UI("riverH"),
+        slope: UI("slope"),
+        k: UI("k"),
+        d: UI("d"),
+        i: UI("i"),
+        seedAmt: UI("seedAmt"),
+        brush: UI("brush"),
+        vriverH: UI("vriverH"),
+        vslope: UI("vslope"),
+        vk: UI("vk"),
+        vd: UI("vd"),
+        vi: UI("vi"),
+        vseed: UI("vseed"),
+        vbrush: UI("vbrush"),
+        btnSeed: UI("btnSeed"),
+        btnClear: UI("btnClear"),
+        btnReset: UI("btnReset"),
+        mRock: UI("mRock"),
+        mErase: UI("mErase"),
+        mWater: UI("mWater"),
+        mNone: UI("mNone"),
+      };
+      function bindVal(sl, lab, digits = 2) {
+        const upd = () => (lab.textContent = Number(sl.value).toFixed(digits));
+        sl.addEventListener("input", upd);
+        upd();
+      }
+      bindVal(u.riverH, u.vriverH);
+      bindVal(u.slope, u.vslope);
+      bindVal(u.k, u.vk);
+      bindVal(u.d, u.vd);
+      bindVal(u.i, u.vi);
+      bindVal(u.seedAmt, u.vseed);
+      bindVal(u.brush, u.vbrush, 0);
+
+      /* ===== Resize & Allocate ===== */
+      function alloc() {
+        COLS = Math.max(8, Math.floor(Wcss / CELL));
+        ROWS = Math.max(8, Math.floor(Hcss / CELL));
+        rho = new Float32Array(COLS * ROWS);
+        tmp = new Float32Array(COLS * ROWS);
+        obs = new Uint8Array(COLS * ROWS);
+      }
+      function resize() {
+        const r = wrap.getBoundingClientRect();
+        Wcss = Math.max(100, Math.floor(r.width));
+        Hcss = Math.max(100, Math.floor(r.height));
+        DPR = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+        W = Math.floor(Wcss * DPR);
+        H = Math.floor(Hcss * DPR);
+        cv.width = W;
+        cv.height = H;
+        cv.style.width = Wcss + "px";
+        cv.style.height = Hcss + "px";
+        alloc();
+        updateBandLines();
+        seedRiver(); // 보기 안정
+      }
+      window.addEventListener("resize", resize);
+
+      /* ===== Band visuals ===== */
+      function updateBandLines() {
+        const ratio = parseFloat(u.riverH.value);
+        const bandH = Math.max(3, Math.floor(ROWS * ratio));
+        const mid = Math.floor(ROWS / 2);
+        bandY0 = mid - Math.floor(bandH / 2);
+        bandY1 = bandY0 + bandH - 1;
+        topLine.style.top = Math.round(bandY0 * CELL) + "px";
+        botLine.style.top = Math.round((bandY1 + 1) * CELL) + "px";
+      }
+
+      /* ===== Seed / Clear ===== */
+      function clearAll() {
+        rho.fill(0);
+      }
+      function clearObs() {
+        obs.fill(0);
+      }
+      function seedRiver() {
+        clearAll();
+        const seed = parseFloat(u.seedAmt.value);
+        const xMax = Math.floor(COLS * 0.6);
+        for (let y = bandY0; y <= bandY1; y++) {
+          for (let x = 0; x < xMax; x++) {
+            rho[id(x, y)] = seed * (0.7 + 0.6 * Math.random());
+          }
+        }
+      }
+
+      /* ===== Brush (Rock / Erase / Water / None) ===== */
+      let brushMode = "none";
+      function setMode(m) {
+        brushMode = m;
+        [u.mRock, u.mErase, u.mWater, u.mNone].forEach((el) =>
+          el.classList.remove("active")
+        );
+        ({ rock: u.mRock, erase: u.mErase, water: u.mWater, none: u.mNone })[
+          m
+        ].classList.add("active");
+      }
+      u.mRock.onclick = () => setMode("rock");
+      u.mErase.onclick = () => setMode("erase");
+      u.mWater.onclick = () => setMode("water");
+      u.mNone.onclick = () => setMode("none");
+
+      let isDown = false,
+        lastCell = null;
+      cv.addEventListener("pointerdown", (e) => {
+        isDown = true;
+        actAt(e, false);
+      });
+      cv.addEventListener("pointerup", () => {
+        isDown = false;
+        lastCell = null;
+      });
+      cv.addEventListener("pointerleave", () => {
+        isDown = false;
+        lastCell = null;
+      });
+      cv.addEventListener("pointermove", (e) => {
+        if (isDown) actAt(e, true);
+      });
+
+      function actAt(e, interp) {
+        if (brushMode === "none") return;
+        const r = cv.getBoundingClientRect();
+        // 정확한 셀 좌표 (CSS 크기 기준)
+        const mx = e.clientX - r.left,
+          my = e.clientY - r.top;
+        const cx = Math.floor(mx / (r.width / COLS));
+        const cy = Math.floor(my / (r.height / ROWS));
+        if (cx < 0 || cx >= COLS || cy < 0 || cy >= ROWS) return;
+
+        const rad = Math.max(1, Math.floor(parseInt(u.brush.value, 10) / CELL));
+        const paintCircle = (x, y) => {
+          for (let yy = y - rad; yy <= y + rad; yy++) {
+            if (yy < 0 || yy >= ROWS) continue;
+            if (!inBand(yy)) continue; // 둑 밖 무시
+            for (let xx = x - rad; xx <= x + rad; xx++) {
+              const xxx = (xx + COLS) % COLS;
+              const d = (xx - x) * (xx - x) + (yy - y) * (yy - y);
+              if (d > rad * rad) continue;
+              const k = id(xxx, yy);
+              if (brushMode === "rock") {
+                obs[k] = 1;
+                rho[k] = 0;
+              } else if (brushMode === "erase") {
+                obs[k] = 0;
+              } else if (brushMode === "water") {
+                if (!obs[k]) rho[k] = Math.min(2, rho[k] + 0.6);
+              }
+            }
+          }
+        };
+
+        if (!interp || !lastCell) {
+          paintCircle(cx, cy);
+        } else {
+          // 빠른 드래그에서도 끊김 없이 보간
+          const dx = cx - lastCell.x,
+            dy = cy - lastCell.y;
+          const steps = Math.max(Math.abs(dx), Math.abs(dy));
+          for (let s = 0; s <= steps; s++) {
+            const x = Math.round(lastCell.x + (dx * s) / Math.max(1, steps));
+            const y = Math.round(lastCell.y + (dy * s) / Math.max(1, steps));
+            paintCircle(x, y);
+          }
+        }
+        lastCell = { x: cx, y: cy };
+      }
+
+      /* ===== Core step (Advection + Diffusion + Cohesion + Inertia) ===== */
+      function stepOnce() {
+        tmp.fill(0);
+
+        const ADV = parseFloat(u.slope.value); // 오른쪽으로 보내는 비율
+        const D = parseFloat(u.d.value); // 위아래 확산 세기
+        const K = parseFloat(u.k.value); // 응집(=음의 확산) 세기
+        const I = parseFloat(u.i.value); // 관성
+
+        // 1) 수평: 보존적 수송 (오른쪽으로만 이동, wrap)
+        for (let y = bandY0; y <= bandY1; y++) {
+          for (let x = 0; x < COLS; x++) {
+            const k = id(x, y);
+            if (obs[k]) continue; // 바위면 물이 없음
+            const m = rho[k];
+            if (m <= 0) continue;
+
+            const xr = (x + 1) % COLS;
+            if (obs[id(xr, y)]) {
+              // 오른쪽이 바위면 제자리 (총량 보존)
+              tmp[k] += m;
+            } else {
+              const out = m * ADV;
+              const stay = m - out;
+              tmp[k] += stay;
+              tmp[id(xr, y)] += out;
+            }
+          }
+        }
+
+        // 2) 수직: 보존적 확산(플럭스). 위/아래와 **쌍방 교환**으로 계산
+        //   D가 확산(+), K가 응집(=역확산, -)이므로, 유효 계수 A = D - Kc
+        //   안정화를 위해 응집 계수 Kc는 D보다 크지 않게 클램프.
+        const Kc = Math.min(K, D * 0.95); // 역확산이 확산을 넘지 않게
+        const A = D - Kc; // 순확산 계수(음수 되지 않게 설정)
+        // 한 번 더 보존 버퍼 사용
+        const swap = new Float32Array(tmp); // tmp의 현재 분포를 기준으로 교환
+        tmp.fill(0);
+
+        for (let y = bandY0; y <= bandY1; y++) {
+          for (let x = 0; x < COLS; x++) {
+            const k = id(x, y);
+            if (obs[k]) {
+              continue;
+            } // 바위는 스킵
+            const m = swap[k];
+            if (m <= 0) {
+              continue;
+            }
+
+            // 기본: 자기 양은 그대로
+            let acc = m;
+
+            // 위쪽 교환
+            const yu = y - 1;
+            if (yu >= bandY0 && !obs[id(x, yu)]) {
+              const mu = swap[id(x, yu)];
+              const fluxU = A * 0.5 * (m - mu); // 차이에 비례한 절반 교환
+              acc -= fluxU;
+              tmp[id(x, yu)] += fluxU;
+            }
+
+            // 아래쪽 교환
+            const yd = y + 1;
+            if (yd <= bandY1 && !obs[id(x, yd)]) {
+              const md = swap[id(x, yd)];
+              const fluxD = A * 0.5 * (m - md);
+              acc -= fluxD;
+              tmp[id(x, yd)] += fluxD;
+            }
+
+            // 자기 셀에 누적
+            tmp[k] += acc;
+          }
+        }
+
+        // 3) 관성: (보존적) 선형 보간 — 총합은 그대로
+        const oneMinusI = 1 - I;
+        for (let y = 0; y < ROWS; y++) {
+          for (let x = 0; x < COLS; x++) {
+            const k = id(x, y);
+            // 밴드 밖은 항상 0, 설치물은 0 (양을 버리지 않도록 이전 단계에서 안 집어넣었음)
+            if (!inBand(y) || obs[k]) {
+              rho[k] = 0;
+              continue;
+            }
+            rho[k] = rho[k] * oneMinusI + tmp[k] * I;
+          }
+        }
+      }
+
+      /* ===== Render ===== */
+      function draw() {
+        // 페이드로 잔상
+        ctx.fillStyle = "rgba(16,12,24,0.10)";
+        ctx.fillRect(0, 0, W, H);
+
+        const sx = W / COLS,
+          sy = H / ROWS;
+
+        // 밀도
+        for (let y = bandY0; y <= bandY1; y++) {
+          for (let x = 0; x < COLS; x++) {
+            const v = rho[id(x, y)];
+            if (v <= 0) continue;
+            const a = Math.min(0.9, v * 0.5);
+            ctx.fillStyle = `rgba(203,189,255,${a})`;
+            ctx.fillRect(
+              Math.floor(x * sx),
+              Math.floor(y * sy),
+              Math.ceil(sx),
+              Math.ceil(sy)
+            );
+          }
+        }
+
+        // 설치물
+        ctx.fillStyle = "rgba(160,140,255,0.35)";
+        for (let y = bandY0; y <= bandY1; y++) {
+          for (let x = 0; x < COLS; x++) {
+            if (!obs[id(x, y)]) continue;
+            ctx.fillRect(
+              Math.floor(x * sx),
+              Math.floor(y * sy),
+              Math.ceil(sx),
+              Math.ceil(sy)
+            );
+          }
+        }
+      }
+
+      /* ===== Loop ===== */
+      function loop() {
+        // 서브스텝 2로 안정화
+        stepOnce();
+        stepOnce();
+        draw();
+        requestAnimationFrame(loop);
+      }
+
+      /* ===== UI Hooks ===== */
+      u.btnSeed.addEventListener("click", seedRiver);
+      u.btnClear.addEventListener("click", () => {
+        clearAll();
+      });
+      u.btnReset.addEventListener("click", () => {
+        clearAll();
+        clearObs();
+        seedRiver();
+      });
+      ["riverH"].forEach((k) =>
+        u[k].addEventListener("input", updateBandLines)
+      );
+
+      /* ===== Start ===== */
+      resize();
+      updateBandLines();
+      seedRiver();
+      loop();
+    </script>
+  </body>
+</html>
